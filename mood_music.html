@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Mood Music Suggester</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      text-align: center;
+      background: #0f0f0f;
+      color: white;
+      padding: 30px;
+    }
+
+    h1 { color: #1db954; margin-bottom: 5px; }
+    p.subtitle { color: #aaa; margin-bottom: 20px; }
+
+    video, canvas {
+      border-radius: 12px;
+      width: 320px;
+      height: 240px;
+    }
+
+    #label-container {
+      margin: 20px auto;
+      max-width: 400px;
+    }
+
+    .bar-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 8px 0;
+      font-size: 15px;
+    }
+
+    .bar-label { width: 60px; text-align: right; color: #ccc; }
+
+    .bar-bg {
+      flex: 1;
+      background: #333;
+      border-radius: 20px;
+      height: 18px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 20px;
+      background: #1db954;
+      transition: width 0.3s ease;
+    }
+
+    .bar-pct { width: 40px; text-align: left; font-size: 13px; color: #aaa; }
+
+    #result-box {
+      margin: 25px auto;
+      max-width: 420px;
+      background: #1a1a1a;
+      border: 2px solid #1db954;
+      border-radius: 14px;
+      padding: 20px;
+    }
+
+    #mood-label {
+      font-size: 22px;
+      font-weight: bold;
+      color: #1db954;
+    }
+
+    #genre-label {
+      font-size: 17px;
+      margin-top: 8px;
+      color: #eee;
+    }
+
+    #songs-list {
+      margin-top: 12px;
+      list-style: none;
+      padding: 0;
+      color: #bbb;
+      font-size: 14px;
+      line-height: 2;
+    }
+
+    #emoji-display {
+      font-size: 48px;
+      margin-top: 10px;
+    }
+
+    button {
+      background: #1db954;
+      color: black;
+      border: none;
+      padding: 12px 30px;
+      border-radius: 25px;
+      font-size: 16px;
+      font-weight: bold;
+      cursor: pointer;
+      margin-top: 10px;
+    }
+
+    button:hover { background: #17a348; }
+  </style>
+</head>
+<body>
+
+  <h1>Mood Music Suggester</h1>
+  <p class="subtitle">Let your face pick your playlist</p>
+
+  <video id="webcam" autoplay playsinline muted></video>
+  <br />
+  <button onclick="startDetection()">Start Detection</button>
+
+  <div id="label-container"></div>
+
+  <div id="result-box" style="display:none;">
+    <div id="emoji-display"></div>
+    <div id="mood-label"></div>
+    <div id="genre-label"></div>
+    <ul id="songs-list"></ul>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.21.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.5/dist/teachablemachine-image.min.js"></script>
+
+  <script>
+    // PASTE YOUR MODEL URL HERE
+    const MODEL_URL = "https://teachablemachine.withgoogle.com/models/2D240xLwz/";
+
+    const musicData = {
+      Happy: {
+        emoji: "😄",
+        genre: "Pop & Dance",
+        songs: ["Levitating – Dua Lipa", "Happy – Pharrell Williams", "Can't Stop the Feeling – Justin Timberlake"]
+      },
+      Sad: {
+        emoji: "😢",
+        genre: "Acoustic & Soul",
+        songs: ["Someone Like You – Adele", "The Night We Met – Lord Huron", "Fix You – Coldplay"]
+      },
+      Tired: {
+        emoji: "😴",
+        genre: "Lo-fi & Chill",
+        songs: ["Chill Lofi Study Beats", "Sunset Lover – Petit Biscuit", "Breathe – Télépopmusik"]
+      }
+    };
+
+    let model, webcam, labelContainer, maxPredictions;
+    let detecting = false;
+
+    async function startDetection() {
+      if (detecting) return;
+      detecting = true;
+
+      const modelURL = MODEL_URL + "model.json";
+      const metadataURL = MODEL_URL + "metadata.json";
+
+      model = await tmImage.load(modelURL, metadataURL);
+      maxPredictions = model.getTotalClasses();
+
+      webcam = new tmImage.Webcam(320, 240, true);
+      await webcam.setup();
+      await webcam.play();
+
+      document.getElementById("webcam").srcObject = webcam.webcam.srcObject;
+
+      labelContainer = document.getElementById("label-container");
+      labelContainer.innerHTML = "";
+
+      for (let i = 0; i < maxPredictions; i++) {
+        const row = document.createElement("div");
+        row.className = "bar-row";
+        row.innerHTML = `
+          <span class="bar-label" id="lbl-${i}"></span>
+          <div class="bar-bg"><div class="bar-fill" id="bar-${i}" style="width:0%"></div></div>
+          <span class="bar-pct" id="pct-${i}">0%</span>
+        `;
+        labelContainer.appendChild(row);
+      }
+
+      window.requestAnimationFrame(loop);
+    }
+
+    async function loop() {
+      webcam.update();
+      await predict();
+      window.requestAnimationFrame(loop);
+    }
+
+    async function predict() {
+      const prediction = await model.predict(webcam.canvas);
+
+      let topClass = "";
+      let topProb = 0;
+
+      for (let i = 0; i < maxPredictions; i++) {
+        const p = prediction[i];
+        const pct = Math.round(p.probability * 100);
+
+        document.getElementById(`lbl-${i}`).textContent = p.className;
+        document.getElementById(`bar-${i}`).style.width = pct + "%";
+        document.getElementById(`pct-${i}`).textContent = pct + "%";
+
+        if (p.probability > topProb) {
+          topProb = p.probability;
+          topClass = p.className;
+        }
+      }
+
+      if (topProb > 0.7 && musicData[topClass]) {
+        const data = musicData[topClass];
+        document.getElementById("result-box").style.display = "block";
+        document.getElementById("emoji-display").textContent = data.emoji;
+        document.getElementById("mood-label").textContent = "Mood: " + topClass;
+        document.getElementById("genre-label").textContent = "Recommended Genre: " + data.genre;
+        const list = document.getElementById("songs-list");
+        list.innerHTML = data.songs.map(s => `<li>🎵 ${s}</li>`).join("");
+      }
+    }
+  </script>
+
+</body>
+</html>
